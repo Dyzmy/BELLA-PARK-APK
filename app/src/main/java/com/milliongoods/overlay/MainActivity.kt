@@ -103,19 +103,18 @@ class MainActivity : Activity() {
             .putString(KEY_LAST_RESULT, "Memulakan ujian " + appName + "…")
             .apply()
         refreshStatus()
-        val launch = packageManager.getLaunchIntentForPackage(pkg)
-        if (launch == null) {
-            prefs.edit().remove(KEY_TRY_PACKAGE).putString(KEY_LAST_RESULT, appName + " tidak mempunyai ikon pelancar.").apply()
-            refreshStatus()
-            return
-        }
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        prefs.edit().remove(KEY_TRY_PACKAGE).apply()
         try {
-            startActivity(launch)
-        } catch (e: Exception) {
-            prefs.edit().remove(KEY_TRY_PACKAGE).putString(KEY_LAST_RESULT, "Tidak dapat membuka " + appName + ": " + e.message).apply()
+            val request = Intent(WhatsAppWatcherService.ACTION_TRY_FROM_SIDEBAR)
+                .setPackage(packageName)
+                .putExtra(WhatsAppWatcherService.EXTRA_TRY_PACKAGE, pkg)
+            sendBroadcast(request)
+            prefs.edit().putString(KEY_LAST_RESULT, "TRY dihantar: membuka Smart Sidebar untuk " + appName + "…").apply()
             refreshStatus()
-            Toast.makeText(this, "Gagal membuka " + appName, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            prefs.edit().putString(KEY_LAST_RESULT, "Gagal hantar TRY: " + e.message).apply()
+            refreshStatus()
+            Toast.makeText(this, "Gagal memulakan TRY", Toast.LENGTH_SHORT).show()
         }
     }
 
