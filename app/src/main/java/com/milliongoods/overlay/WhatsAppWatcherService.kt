@@ -29,16 +29,24 @@ class WhatsAppWatcherService : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName || pkg == "com.android.systemui") return
-        val selected = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE)
-            .getStringSet(MainActivity.KEY_SELECTED, setOf("com.whatsapp")) ?: emptySet()
-        if (!selected.contains(pkg)) return
+
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE)
+        val manualTarget = prefs.getString(MainActivity.KEY_TRY_PACKAGE, null)
+        val isManualTry = manualTarget == pkg
+        if (isManualTry) {
+            prefs.edit().remove(MainActivity.KEY_TRY_PACKAGE).apply()
+        } else {
+            val selected = prefs.getStringSet(MainActivity.KEY_SELECTED, setOf("com.whatsapp")) ?: emptySet()
+            if (!selected.contains(pkg)) return
+        }
+
         val now = System.currentTimeMillis()
-        if (busy || (pkg == lastPackage && now - lastAttemptAt < 5000L)) return
+        if (busy || (!isManualTry && pkg == lastPackage && now - lastAttemptAt < 5000L)) return
         lastPackage = pkg
         lastAttemptAt = now
         busy = true
-        saveResult("Dikesan: $pkg — membuka Recent Apps…")
-        handler.postDelayed({ beginMiniWindowAttempt(pkg) }, 350)
+        saveResult((if (isManualTry) "TRY: " else "Auto: ") + pkg + " — membuka Recent Apps…")
+        handler.postDelayed({ beginMiniWindowAttempt(pkg) }, if (isManualTry) 500 else 350)
     }
 
     private fun beginMiniWindowAttempt(pkg: String) {
@@ -59,14 +67,14 @@ class WhatsAppWatcherService : AccessibilityService() {
             return
         }
         if (clickMatching(root, ACTION_LABELS)) {
-            handler.postDelayed({ finishAttempt("Arahan Small Window dihantar. Sahkan hasil pada skrin.") }, 700)
+            handler.postDelayed({ finishAttempt("Arahan Small Window dihantar. Semak sama ada aplikasi benar-benar menjadi kecil.") }, 700)
             return
         }
         if (clickMatching(root, listOf(label, pkg))) {
             handler.postDelayed({
                 val menuRoot = rootInActiveWindow
                 if (menuRoot != null && clickMatching(menuRoot, ACTION_LABELS)) {
-                    handler.postDelayed({ finishAttempt("Arahan Small Window dihantar. Sahkan hasil pada skrin.") }, 700)
+                    handler.postDelayed({ finishAttempt("Arahan Small Window dihantar. Semak hasil pada skrin.") }, 700)
                 } else {
                     finishAttempt("Kad aplikasi ditemui, tetapi pilihan Small Window tidak dikenal pasti.")
                 }
