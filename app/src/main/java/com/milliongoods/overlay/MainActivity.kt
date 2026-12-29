@@ -98,23 +98,26 @@ class MainActivity : Activity() {
         }
     }
 
+    // TRY baharu: hanya hantar arahan kepada AccessibilityService.
+    // Tiada startActivity() dan tiada pelancaran app secara full-screen di sini.
     private fun tryApp(pkg: String, appName: String) {
-        prefs.edit().putString(KEY_TRY_PACKAGE, pkg)
-            .putString(KEY_LAST_RESULT, "Memulakan ujian " + appName + "…")
+        prefs.edit()
+            .putString(KEY_LAST_RESULT, "TRY: meminta Vivo Smart Sidebar membuka $appName dalam Mini Window…")
             .apply()
         refreshStatus()
-        prefs.edit().remove(KEY_TRY_PACKAGE).apply()
+
+        val request = Intent(WhatsAppWatcherService.ACTION_TRY_FROM_SIDEBAR)
+            .setPackage(packageName)
+            .putExtra(WhatsAppWatcherService.EXTRA_TRY_PACKAGE, pkg)
+
         try {
-            val request = Intent(WhatsAppWatcherService.ACTION_TRY_FROM_SIDEBAR)
-                .setPackage(packageName)
-                .putExtra(WhatsAppWatcherService.EXTRA_TRY_PACKAGE, pkg)
             sendBroadcast(request)
-            prefs.edit().putString(KEY_LAST_RESULT, "TRY dihantar: membuka Smart Sidebar untuk " + appName + "…").apply()
-            refreshStatus()
         } catch (e: Exception) {
-            prefs.edit().putString(KEY_LAST_RESULT, "Gagal hantar TRY: " + e.message).apply()
+            prefs.edit()
+                .putString(KEY_LAST_RESULT, "TRY gagal: " + (e.message ?: "ralat tidak diketahui"))
+                .apply()
             refreshStatus()
-            Toast.makeText(this, "Gagal memulakan TRY", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "TRY gagal dihantar", Toast.LENGTH_SHORT).show()
         }
     }
 
