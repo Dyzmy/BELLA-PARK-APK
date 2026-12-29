@@ -5,48 +5,59 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Button
+import android.widget.Toast
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
     private lateinit var status: TextView
+    private lateinit var appList: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 32, 28, 28)
+            setPadding(24, 28, 24, 24)
             setBackgroundColor(0xFF10141D.toInt())
         }
         fun label(value: String, size: Float = 16f) = TextView(this).apply {
             text = value; textSize = size; setTextColor(0xFFFFFFFF.toInt())
-            setPadding(0, 10, 0, 10)
+            setPadding(0, 9, 0, 9)
         }
         fun button(value: String, action: () -> Unit) {
-            root.addView(Button(this).apply { text = value; setOnClickListener { action() } })
+            root.addView(Button(this).apply { text = value; minHeight = 48; setOnClickListener { action() } })
         }
         root.addView(label("MILLIONGOODS", 25f))
         root.addView(label("AUTO VIVO MINI WINDOW", 17f))
-        root.addView(label("Pilih aplikasi yang mahu dikecilkan secara automatik. Apabila aplikasi dibuka, Milliongoods akan cuba membuka Recent Apps dan memilih pilihan Small Window Vivo."))
+        root.addView(label("Tandakan aplikasi untuk auto-mini-window. Tekan TRY untuk menguji aplikasi itu sekarang."))
         button("AKTIFKAN ACCESSIBILITY") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        button("PILIH APLIKASI") { renderApps(root) }
-        status = label("Status: " + (prefs.getString(KEY_LAST_RESULT, "Belum ada percubaan") ?: "Belum ada percubaan"), 13f)
+        status = label("", 13f)
         root.addView(status)
-        button("SEMAK STATUS") { status.text = "Status: " + (prefs.getString(KEY_LAST_RESULT, "Belum ada percubaan") ?: "Belum ada percubaan") }
-        val scroll = ScrollView(this).apply { addView(root) }
-        setContentView(scroll)
-        renderApps(root)
+        button("SEMAK STATUS") { refreshStatus() }
+        appList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(appList)
+        setContentView(ScrollView(this).apply { addView(root) })
+        renderApps()
+        refreshStatus()
     }
 
-    private fun renderApps(root: LinearLayout) {
-        val old = root.findViewWithTag<LinearLayout>("app_list")
-        if (old != null) root.removeView(old)
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "app_list" }
-        list.addView(TextView(this).apply {
+    override fun onResume() {
+        super.onResume()
+        if (::status.isInitialized) refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        status.text = "Status: " + (prefs.getString(KEY_LAST_RESULT, "Belum ada percubaan") ?: "Belum ada percubaan")
+    }
+
+    private fun renderApps() {
+        appList.removeAllViews()
+        appList.addView(TextView(this).apply {
             text = "APLIKASI DIPANTAU"; textSize = 15f
             setTextColor(0xFFFFB74D.toInt()); setPadding(0, 14, 0, 8)
         })
@@ -56,25 +67,62 @@ class MainActivity : Activity() {
             PackageManager.MATCH_ALL
         ).map { it.activityInfo }.distinctBy { it.packageName }
             .sortedBy { packageManager.getApplicationLabel(it.applicationInfo).toString().lowercase() }
+
         apps.forEach { info ->
             val pkg = info.packageName
-            list.addView(CheckBox(this).apply {
-                text = packageManager.getApplicationLabel(info.applicationInfo)
+            val appName = packageManager.getApplicationLabel(info.applicationInfo).toString()
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 3, 0, 3)
+            }
+            row.addView(CheckBox(this).apply {
+                text = appName
                 setTextColor(0xFFFFFFFF.toInt())
                 isChecked = selected.contains(pkg)
-                setPadding(0, 5, 0, 5)
+                setPadding(0, 4, 4, 4)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selected.add(pkg) else selected.remove(pkg)
                     prefs.edit().putStringSet(KEY_SELECTED, selected.toSet()).apply()
                 }
             })
+            row.addView(Button(this).apply {
+                text = "TRY"
+                isAllCaps = false
+                minWidth = 76
+                minHeight = 44
+                setOnClickListener { tryApp(pkg, appName) }
+            })
+            appList.addView(row)
         }
-        root.addView(list)
+    }
+
+    private fun tryApp(pkg: String, appName: String) {
+        prefs.edit().putString(KEY_TRY_PACKAGE, pkg)
+            .putString(KEY_LAST_RESULT, "Memulakan ujian " + appName + "…")
+            .apply()
+        refreshStatus()
+        val launch = packageManager.getLaunchIntentForPackage(pkg)
+        if (launch == null) {
+            prefs.edit().remove(KEY_TRY_PACKAGE).putString(KEY_LAST_RESULT, appName + " tidak mempunyai ikon pelancar.").apply()
+            refreshStatus()
+            return
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(launch)
+        } catch (e: Exception) {
+            prefs.edit().remove(KEY_TRY_PACKAGE).putString(KEY_LAST_RESULT, "Tidak dapat membuka " + appName + ": " + e.message).apply()
+            refreshStatus()
+            Toast.makeText(this, "Gagal membuka " + appName, Toast.LENGTH_SHORT).show()
+        }
     }
 
     companion object {
         const val PREFS_NAME = "milliongoods_settings"
         const val KEY_SELECTED = "selected_packages"
         const val KEY_LAST_RESULT = "last_auto_result"
+        const val KEY_TRY_PACKAGE = "manual_try_package"
     }
 }
