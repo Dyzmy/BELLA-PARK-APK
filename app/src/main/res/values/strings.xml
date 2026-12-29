@@ -1,1 +1,4 @@
-<resources><string name="app_name">Milliongoods</string><string name="accessibility_description">Detects when WhatsApp is in the foreground to show a floating shortcut.</string></resources>
+<resources>
+    <string name="app_name">Milliongoods Mini Window</string>
+    <string name="accessibility_description">Detects when selected apps are opened and requests Android freeform window bounds when supported.</string>
+</resources>
