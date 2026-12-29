@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -80,7 +81,7 @@ class WhatsAppWatcherService : AccessibilityService() {
     private fun swipeFromEdge(fromRight: Boolean) {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(metrics)
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
         val width = metrics.widthPixels.toFloat()
         val height = metrics.heightPixels.toFloat()
         val y = (height * 0.48f).coerceIn(160f, height - 160f)
