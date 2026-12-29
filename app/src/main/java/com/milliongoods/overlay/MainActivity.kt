@@ -65,4 +65,9 @@ class MainActivity : Activity() {
 
         setContentView(root)
     }
+
+    companion object {
+        const val PREFS_NAME = "milliongoods_settings"
+        const val KEY_SELECTED = "selected_packages"
+    }
 }
