@@ -1,6 +1,10 @@
 package com.milliongoods.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
@@ -21,6 +25,7 @@ class WhatsAppWatcherService : AccessibilityService() {
     private var targetPackage = ""
     private var targetLabel = ""
     private var edgeAttempt = 0
+    private var tryReceiver: BroadcastReceiver? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -30,6 +35,27 @@ class WhatsAppWatcherService : AccessibilityService() {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             notificationTimeout = 100
+        }
+        if (tryReceiver == null) {
+            tryReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    val pkg = intent?.getStringExtra(EXTRA_TRY_PACKAGE).orEmpty()
+                    if (pkg.isBlank() || busy) return
+                    targetPackage = pkg
+                    targetLabel = try {
+                        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                    } catch (_: Exception) { pkg.substringAfterLast('.') }
+                    edgeAttempt = 0
+                    busy = true
+                    lastPackage = pkg
+                    lastAttemptAt = System.currentTimeMillis()
+                    saveResult("TRY: $targetLabel — buka Smart Sidebar dahulu…")
+                    handler.postDelayed({ openSidebarFromRight() }, 250)
+                }
+            }
+            val filter = IntentFilter(ACTION_TRY_FROM_SIDEBAR)
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(tryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else @Suppress("DEPRECATION") registerReceiver(tryReceiver, filter)
         }
         saveResult("Accessibility aktif — pemantauan berjalan.")
         Log.i(TAG, "Accessibility connected")
@@ -162,10 +188,16 @@ class WhatsAppWatcherService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        tryReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        tryReceiver = null
         busy = false
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
-    companion object { private const val TAG = "MilliongoodsAutoMini" }
+    companion object {
+        private const val TAG = "MilliongoodsAutoMini"
+        const val ACTION_TRY_FROM_SIDEBAR = "com.milliongoods.overlay.TRY_FROM_SIDEBAR"
+        const val EXTRA_TRY_PACKAGE = "target_package"
+    }
 }
