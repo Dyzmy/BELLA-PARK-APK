@@ -25,6 +25,7 @@ class WhatsAppWatcherService : AccessibilityService() {
     private var targetPackage = ""
     private var targetLabel = ""
     private var edgeAttempt = 0
+    private var scanCount = 0
     private var tryReceiver: BroadcastReceiver? = null
 
     override fun onServiceConnected() {
@@ -40,12 +41,16 @@ class WhatsAppWatcherService : AccessibilityService() {
             tryReceiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     val pkg = intent?.getStringExtra(EXTRA_TRY_PACKAGE).orEmpty()
-                    if (pkg.isBlank() || busy) return
+                    if (pkg.isBlank()) return
+                    // Permintaan TRY baharu menggantikan cubaan lama yang mungkin tersangkut.
+                    handler.removeCallbacksAndMessages(null)
+                    busy = false
                     targetPackage = pkg
                     targetLabel = try {
                         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
                     } catch (_: Exception) { pkg.substringAfterLast('.') }
                     edgeAttempt = 0
+                    scanCount = 0
                     busy = true
                     lastPackage = pkg
                     lastAttemptAt = System.currentTimeMillis()
@@ -93,15 +98,17 @@ class WhatsAppWatcherService : AccessibilityService() {
     private fun openSidebarFromRight() {
         if (!busy) return
         edgeAttempt = 1
+        scanCount = 0
         swipeFromEdge(true)
-        handler.postDelayed({ scanSidebar() }, 850)
+        handler.postDelayed({ scanSidebar() }, 650)
     }
 
     private fun openSidebarFromLeft() {
         if (!busy) return
         edgeAttempt = 2
+        scanCount = 0
         swipeFromEdge(false)
-        handler.postDelayed({ scanSidebar() }, 850)
+        handler.postDelayed({ scanSidebar() }, 650)
     }
 
     private fun swipeFromEdge(fromRight: Boolean) {
@@ -129,19 +136,47 @@ class WhatsAppWatcherService : AccessibilityService() {
 
     private fun scanSidebar() {
         if (!busy) return
-        val root = rootInActiveWindow
-        if (root != null) {
+
+        // Smart Sidebar kadangkala muncul sebagai accessibility window berasingan,
+        // jadi semak semua tetingkap interaktif dan bukan root aktif sahaja.
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        val seenWindows = mutableSetOf<Int>()
+        rootInActiveWindow?.let { root ->
+            roots.add(root)
+            seenWindows.add(root.windowId)
+        }
+        try {
+            for (window in windows) {
+                val root = window.root ?: continue
+                if (seenWindows.add(root.windowId)) roots.add(root)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Tidak dapat membaca semua accessibility windows", e)
+        }
+
+        for (root in roots) {
             Log.i(TAG, "Sidebar scan attempt=$edgeAttempt root=" + root.packageName)
             if (findExactAppAndClick(root, targetLabel, targetPackage, 0)) {
                 saveResult("Ikon $targetLabel ditekan dalam Smart Sidebar. Menunggu Small Window Vivo…")
                 handler.postDelayed({
-                    finishAttempt("Permintaan buka $targetLabel melalui Smart Sidebar telah dihantar. Semak sama ada ia muncul sebagai tetingkap kecil.")
+                    finishAttempt("Arahan klik ikon $targetLabel dihantar. Semak sama ada Vivo memaparkannya sebagai tetingkap kecil.")
                 }, 900)
                 return
             }
         }
-        if (edgeAttempt == 1) openSidebarFromLeft()
-        else finishAttempt("Smart Sidebar tidak dapat dibaca atau ikon $targetLabel tiada dalam panel. Pastikan Smart Sidebar aktif dan $targetLabel ditambah ke panel.")
+
+        scanCount++
+        if (scanCount < 6) {
+            handler.postDelayed({ scanSidebar() }, 300)
+            return
+        }
+
+        if (edgeAttempt == 1) {
+            saveResult("Sidebar kanan belum mengesan ikon $targetLabel; mencuba tepi kiri…")
+            openSidebarFromLeft()
+        } else {
+            finishAttempt("Sidebar telah dicuba tetapi ikon $targetLabel tidak dapat dikesan. Pastikan app ditambah ke Smart Sidebar Vivo.")
+        }
     }
 
     private fun findExactAppAndClick(node: AccessibilityNodeInfo, label: String, pkg: String, depth: Int): Boolean {
@@ -149,6 +184,7 @@ class WhatsAppWatcherService : AccessibilityService() {
         val nodeText = node.text?.toString()?.trim().orEmpty()
         val nodeDesc = node.contentDescription?.toString()?.trim().orEmpty()
         val matches = nodeText.equals(label, true) || nodeDesc.equals(label, true) ||
+            nodeText.contains(label, true) || nodeDesc.contains(label, true) ||
             nodeText.equals(pkg, true) || nodeDesc.equals(pkg, true)
         if (matches) {
             var clickable: AccessibilityNodeInfo? = node
