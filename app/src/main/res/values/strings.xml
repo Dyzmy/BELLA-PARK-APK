@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Milliongoods Mini Window</string>
-    <string name="accessibility_description">Detects when selected apps are opened and requests Android freeform window bounds when supported.</string>
+    <string name="accessibility_description">Detects selected apps and attempts to activate the Vivo Small Window option through Recent Apps.</string>
 </resources>
