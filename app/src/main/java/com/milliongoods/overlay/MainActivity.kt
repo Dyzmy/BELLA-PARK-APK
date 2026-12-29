@@ -17,6 +17,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
     private lateinit var status: TextView
+    private lateinit var accessibilityStatus: TextView
     private lateinit var appList: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +38,8 @@ class MainActivity : Activity() {
         root.addView(label("AUTO VIVO MINI WINDOW", 17f))
         root.addView(label("Tandakan aplikasi untuk auto-mini-window. Tekan TRY untuk menguji aplikasi itu sekarang."))
         button("AKTIFKAN ACCESSIBILITY") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        accessibilityStatus = label("", 15f)
+        root.addView(accessibilityStatus)
         status = label("", 13f)
         root.addView(status)
         button("SEMAK STATUS") { refreshStatus() }
@@ -52,7 +55,27 @@ class MainActivity : Activity() {
         if (::status.isInitialized) refreshStatus()
     }
 
+    private fun isWatcherAccessibilityEnabled(): Boolean {
+        val expected = ComponentName(this, WhatsAppWatcherService::class.java)
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        return enabled.split(':').any { entry ->
+            ComponentName.unflattenFromString(entry.trim()) == expected
+        }
+    }
+
     private fun refreshStatus() {
+        val enabled = isWatcherAccessibilityEnabled()
+        accessibilityStatus.text = if (enabled) {
+            "● ACCESSIBILITY AKTIF"
+        } else {
+            "● ACCESSIBILITY TIDAK AKTIF"
+        }
+        accessibilityStatus.setTextColor(
+            if (enabled) 0xFF32D583.toInt() else 0xFFFF5C5C.toInt()
+        )
         status.text = "Status: " + (prefs.getString(KEY_LAST_RESULT, "Belum ada percubaan") ?: "Belum ada percubaan")
     }
 
