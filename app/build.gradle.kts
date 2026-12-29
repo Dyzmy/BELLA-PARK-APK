@@ -9,8 +9,8 @@ android {
         applicationId = "com.milliongoods.overlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.1-try-buttons"
+        versionCode = 6
+        versionName = "2.2-stable-service"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
