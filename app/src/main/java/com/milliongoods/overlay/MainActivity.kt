@@ -122,17 +122,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun isWatcherAccessibilityEnabled(): Boolean {
-        val expected = ComponentName(this, WhatsAppWatcherService::class.java)
-        val enabled = Settings.Secure.getString(
-            contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ).orEmpty()
-        return enabled.split(':').any { entry ->
-            ComponentName.unflattenFromString(entry.trim()) == expected
-        }
-    }
-
     // TRY tidak membuka aplikasi secara full-screen.
     // Ia hanya meminta AccessibilityService membuka app melalui Vivo Smart Sidebar.
     private fun tryApp(pkg: String, appName: String) {
