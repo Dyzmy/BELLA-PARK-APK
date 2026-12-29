@@ -65,6 +65,7 @@ class WhatsAppWatcherService : AccessibilityService() {
         var downY = 0f
         var startX = 0
         var startY = 0
+        var dragged = false
         view.setOnTouchListener { _, motion ->
             when (motion.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -72,15 +73,29 @@ class WhatsAppWatcherService : AccessibilityService() {
                     downY = motion.rawY
                     startX = params.x
                     startY = params.y
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = (startX + downX - motion.rawX).toInt().coerceAtLeast(0)
-                    params.y = (startY + motion.rawY - downY).toInt().coerceAtLeast(0)
-                    try { windowManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                    dragged = false
                     true
                 }
-                else -> false
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = motion.rawX - downX
+                    val dy = motion.rawY - downY
+                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) dragged = true
+                    if (dragged) {
+                        params.x = (startX - dx).toInt().coerceAtLeast(0)
+                        params.y = (startY + dy).toInt().coerceAtLeast(0)
+                        try { windowManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!dragged) {
+                        val launch = packageManager.getLaunchIntentForPackage("com.whatsapp")
+                            ?: packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                        launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { startActivity(it) }
+                    }
+                    true
+                }
+                else -> true
             }
         }
 
