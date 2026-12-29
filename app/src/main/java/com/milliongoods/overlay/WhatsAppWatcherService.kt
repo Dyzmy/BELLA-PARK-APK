@@ -1,12 +1,110 @@
 package com.milliongoods.overlay
+
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.PixelFormat
+import android.net.Uri
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.TextView
+
 class WhatsAppWatcherService : AccessibilityService() {
- override fun onAccessibilityEvent(event:AccessibilityEvent?) {
-  val p=event?.packageName?.toString() ?: return
-  if(p=="com.whatsapp") { if(android.provider.Settings.canDrawOverlays(this)) try { startService(Intent(this,FloatingOverlayService::class.java)) } catch(_:Exception){} }
-  else stopService(Intent(this,FloatingOverlayService::class.java))
- }
- override fun onInterrupt() {}
+    private var windowManager: WindowManager? = null
+    private var bubble: TextView? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val packageName = event.packageName?.toString() ?: return
+
+        if (packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b") {
+            showBubble()
+        } else {
+            hideBubble()
+        }
+    }
+
+    private fun showBubble() {
+        if (bubble != null || !Settings.canDrawOverlays(this)) return
+
+        val view = TextView(this).apply {
+            text = "WhatsApp  ·  buka"
+            textSize = 14f
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFF128C7E.toInt())
+            setPadding(28, 20, 28, 20)
+            elevation = 12f
+            setOnClickListener {
+                val launch = packageManager.getLaunchIntentForPackage("com.whatsapp")
+                    ?: packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { startActivity(it) }
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = 24
+            y = 220
+        }
+
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        view.setOnTouchListener { _, motion ->
+            when (motion.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = motion.rawX
+                    downY = motion.rawY
+                    startX = params.x
+                    startY = params.y
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = (startX + downX - motion.rawX).toInt().coerceAtLeast(0)
+                    params.y = (startY + motion.rawY - downY).toInt().coerceAtLeast(0)
+                    try { windowManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                    true
+                }
+                else -> false
+            }
+        }
+
+        try {
+            windowManager?.addView(view, params)
+            bubble = view
+        } catch (_: Exception) {
+            bubble = null
+        }
+    }
+
+    private fun hideBubble() {
+        bubble?.let { view ->
+            try { windowManager?.removeView(view) } catch (_: Exception) {}
+        }
+        bubble = null
+    }
+
+    override fun onInterrupt() {
+        hideBubble()
+    }
+
+    override fun onDestroy() {
+        hideBubble()
+        super.onDestroy()
+    }
 }
