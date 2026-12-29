@@ -8,11 +8,17 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
+/**
+ * Watches selected apps and asks Vivo's Recent Apps UI to expose its Small Window action.
+ * It deliberately never taps the app card/name: doing so can reopen the app full-screen.
+ */
 class WhatsAppWatcherService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var busy = false
     private var lastPackage = ""
     private var lastAttemptAt = 0L
+    private var scanAttempt = 0
+    private var targetPackage = ""
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -20,8 +26,9 @@ class WhatsAppWatcherService : AccessibilityService() {
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-            notificationTimeout = 120
+            notificationTimeout = 100
         }
+        saveResult("Accessibility aktif — pemantauan berjalan.")
         Log.i(TAG, "Accessibility connected")
     }
 
@@ -41,46 +48,52 @@ class WhatsAppWatcherService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        if (busy || (!isManualTry && pkg == lastPackage && now - lastAttemptAt < 5000L)) return
+        if (busy || (!isManualTry && pkg == lastPackage && now - lastAttemptAt < 7000L)) return
+
         lastPackage = pkg
         lastAttemptAt = now
+        targetPackage = pkg
+        scanAttempt = 0
         busy = true
         saveResult((if (isManualTry) "TRY: " else "Auto: ") + pkg + " — membuka Recent Apps…")
-        handler.postDelayed({ beginMiniWindowAttempt(pkg) }, if (isManualTry) 500 else 350)
+        handler.postDelayed({ openRecentApps() }, if (isManualTry) 450 else 350)
     }
 
-    private fun beginMiniWindowAttempt(pkg: String) {
+    private fun openRecentApps() {
+        if (!busy) return
         if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
-            finishAttempt("Gagal membuka Recent Apps. Semak Accessibility.")
+            finishAttempt("Tidak dapat membuka Recent Apps. Pastikan Accessibility masih aktif.")
             return
         }
-        handler.postDelayed({ locateAppCard(pkg) }, 900)
+        scanAttempt = 0
+        scheduleScan(450)
     }
 
-    private fun locateAppCard(pkg: String) {
-        val label = try {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (_: Exception) { pkg.substringAfterLast('.') }
+    private fun scheduleScan(delay: Long) {
+        handler.postDelayed({ scanRecentApps() }, delay)
+    }
+
+    private fun scanRecentApps() {
+        if (!busy) return
+        scanAttempt++
         val root = rootInActiveWindow
-        if (root == null) {
-            finishAttempt("Recent Apps dibuka tetapi paparan tidak dapat dibaca.")
-            return
-        }
-        if (clickMatching(root, ACTION_LABELS)) {
-            handler.postDelayed({ finishAttempt("Arahan Small Window dihantar. Semak sama ada aplikasi benar-benar menjadi kecil.") }, 700)
-            return
-        }
-        if (clickMatching(root, listOf(label, pkg))) {
+        if (root != null && clickMatching(root, ACTION_LABELS)) {
             handler.postDelayed({
-                val menuRoot = rootInActiveWindow
-                if (menuRoot != null && clickMatching(menuRoot, ACTION_LABELS)) {
-                    handler.postDelayed({ finishAttempt("Arahan Small Window dihantar. Semak hasil pada skrin.") }, 700)
-                } else {
-                    finishAttempt("Kad aplikasi ditemui, tetapi pilihan Small Window tidak dikenal pasti.")
-                }
-            }, 650)
+                finishAttempt("Arahan Small Window dihantar. Periksa sama ada aplikasi kekal kecil.")
+            }, 500)
+            return
+        }
+
+        // Recent Apps animations and Vivo menus can take longer to become accessible.
+        if (scanAttempt < 5) {
+            scheduleScan(350L + (scanAttempt * 250L))
         } else {
-            finishAttempt("Recent Apps terbuka tetapi kad " + label + " tidak dapat dikenal pasti. Susun atur Vivo mungkin berbeza.")
+            val label = try {
+                packageManager.getApplicationLabel(
+                    packageManager.getApplicationInfo(targetPackage, 0)
+                ).toString()
+            } catch (_: Exception) { targetPackage }
+            finishAttempt("Recent Apps dibuka, tetapi butang Small Window untuk $label tidak dipaparkan kepada Accessibility. Tiada kad aplikasi ditekan.")
         }
     }
 
@@ -88,7 +101,7 @@ class WhatsAppWatcherService : AccessibilityService() {
         findAndClick(root, labels.map { it.lowercase() }, 0)
 
     private fun findAndClick(node: AccessibilityNodeInfo, labels: List<String>, depth: Int): Boolean {
-        if (depth > 18) return false
+        if (depth > 20) return false
         val text = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
         if (text.isNotBlank() && labels.any { text.contains(it, ignoreCase = true) }) {
             var target: AccessibilityNodeInfo? = node
@@ -108,6 +121,8 @@ class WhatsAppWatcherService : AccessibilityService() {
         saveResult(message)
         Log.i(TAG, message)
         busy = false
+        targetPackage = ""
+        handler.removeCallbacksAndMessages(null)
     }
 
     private fun saveResult(message: String) {
@@ -115,8 +130,17 @@ class WhatsAppWatcherService : AccessibilityService() {
             .edit().putString(MainActivity.KEY_LAST_RESULT, message).apply()
     }
 
-    override fun onInterrupt() { busy = false }
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onInterrupt() {
+        busy = false
+        handler.removeCallbacksAndMessages(null)
+        saveResult("Accessibility terganggu. Hidupkan semula servis jika pemantauan berhenti.")
+    }
+
+    override fun onDestroy() {
+        busy = false
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
 
     companion object {
         private const val TAG = "MilliongoodsAutoMini"
