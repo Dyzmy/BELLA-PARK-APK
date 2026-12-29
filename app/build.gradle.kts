@@ -9,8 +9,8 @@ android {
         applicationId = "com.milliongoods.overlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.2-stable-service"
+        versionCode = 7
+        versionName = "2.3-smart-sidebar"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
