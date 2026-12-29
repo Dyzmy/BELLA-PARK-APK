@@ -2,28 +2,30 @@ package com.milliongoods.overlay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/**
- * Watches selected apps and asks Vivo's Recent Apps UI to expose its Small Window action.
- * It deliberately never taps the app card/name: doing so can reopen the app full-screen.
- */
+/** Launches selected apps through Vivo Smart Sidebar, whose app icons open in Small Window. */
 class WhatsAppWatcherService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var busy = false
     private var lastPackage = ""
     private var lastAttemptAt = 0L
-    private var scanAttempt = 0
     private var targetPackage = ""
+    private var targetLabel = ""
+    private var edgeAttempt = 0
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         serviceInfo = serviceInfo.apply {
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             notificationTimeout = 100
@@ -40,9 +42,8 @@ class WhatsAppWatcherService : AccessibilityService() {
         val prefs = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE)
         val manualTarget = prefs.getString(MainActivity.KEY_TRY_PACKAGE, null)
         val isManualTry = manualTarget == pkg
-        if (isManualTry) {
-            prefs.edit().remove(MainActivity.KEY_TRY_PACKAGE).apply()
-        } else {
+        if (isManualTry) prefs.edit().remove(MainActivity.KEY_TRY_PACKAGE).apply()
+        else {
             val selected = prefs.getStringSet(MainActivity.KEY_SELECTED, setOf("com.whatsapp")) ?: emptySet()
             if (!selected.contains(pkg)) return
         }
@@ -53,66 +54,88 @@ class WhatsAppWatcherService : AccessibilityService() {
         lastPackage = pkg
         lastAttemptAt = now
         targetPackage = pkg
-        scanAttempt = 0
+        targetLabel = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { pkg.substringAfterLast('.') }
+        edgeAttempt = 0
         busy = true
-        saveResult((if (isManualTry) "TRY: " else "Auto: ") + pkg + " — membuka Recent Apps…")
-        handler.postDelayed({ openRecentApps() }, if (isManualTry) 450 else 350)
+        saveResult((if (isManualTry) "TRY: " else "Auto: ") + targetLabel + " — membuka Vivo Smart Sidebar…")
+        handler.postDelayed({ openSidebarFromRight() }, 450)
     }
 
-    private fun openRecentApps() {
+    private fun openSidebarFromRight() {
         if (!busy) return
-        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
-            finishAttempt("Tidak dapat membuka Recent Apps. Pastikan Accessibility masih aktif.")
-            return
-        }
-        scanAttempt = 0
-        scheduleScan(450)
+        edgeAttempt = 1
+        swipeFromEdge(true)
+        handler.postDelayed({ scanSidebar() }, 850)
     }
 
-    private fun scheduleScan(delay: Long) {
-        handler.postDelayed({ scanRecentApps() }, delay)
-    }
-
-    private fun scanRecentApps() {
+    private fun openSidebarFromLeft() {
         if (!busy) return
-        scanAttempt++
+        edgeAttempt = 2
+        swipeFromEdge(false)
+        handler.postDelayed({ scanSidebar() }, 850)
+    }
+
+    private fun swipeFromEdge(fromRight: Boolean) {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealMetrics(metrics)
+        val width = metrics.widthPixels.toFloat()
+        val height = metrics.heightPixels.toFloat()
+        val y = (height * 0.48f).coerceIn(160f, height - 160f)
+        val startX = if (fromRight) width - 2f else 2f
+        val endX = if (fromRight) width * 0.68f else width * 0.32f
+        val path = Path().apply { moveTo(startX, y); lineTo(endX, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 520)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                Log.i(TAG, "Sidebar edge swipe completed; right=$fromRight")
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                Log.w(TAG, "Sidebar edge swipe cancelled; right=$fromRight")
+            }
+        }, handler)
+        if (!accepted) Log.w(TAG, "Sidebar edge swipe was not accepted")
+    }
+
+    private fun scanSidebar() {
+        if (!busy) return
         val root = rootInActiveWindow
-        if (root != null && clickMatching(root, ACTION_LABELS)) {
-            handler.postDelayed({
-                finishAttempt("Arahan Small Window dihantar. Periksa sama ada aplikasi kekal kecil.")
-            }, 500)
-            return
+        if (root != null) {
+            Log.i(TAG, "Sidebar scan attempt=$edgeAttempt root=" + root.packageName)
+            if (findExactAppAndClick(root, targetLabel, targetPackage, 0)) {
+                saveResult("Ikon $targetLabel ditekan dalam Smart Sidebar. Menunggu Small Window Vivo…")
+                handler.postDelayed({
+                    finishAttempt("Permintaan buka $targetLabel melalui Smart Sidebar telah dihantar. Semak sama ada ia muncul sebagai tetingkap kecil.")
+                }, 900)
+                return
+            }
         }
-
-        // Recent Apps animations and Vivo menus can take longer to become accessible.
-        if (scanAttempt < 5) {
-            scheduleScan(350L + (scanAttempt * 250L))
-        } else {
-            val label = try {
-                packageManager.getApplicationLabel(
-                    packageManager.getApplicationInfo(targetPackage, 0)
-                ).toString()
-            } catch (_: Exception) { targetPackage }
-            finishAttempt("Recent Apps dibuka, tetapi butang Small Window untuk $label tidak dipaparkan kepada Accessibility. Tiada kad aplikasi ditekan.")
-        }
+        if (edgeAttempt == 1) openSidebarFromLeft()
+        else finishAttempt("Smart Sidebar tidak dapat dibaca atau ikon $targetLabel tiada dalam panel. Pastikan Smart Sidebar aktif dan $targetLabel ditambah ke panel.")
     }
 
-    private fun clickMatching(root: AccessibilityNodeInfo, labels: List<String>): Boolean =
-        findAndClick(root, labels.map { it.lowercase() }, 0)
-
-    private fun findAndClick(node: AccessibilityNodeInfo, labels: List<String>, depth: Int): Boolean {
-        if (depth > 20) return false
-        val text = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
-        if (text.isNotBlank() && labels.any { text.contains(it, ignoreCase = true) }) {
-            var target: AccessibilityNodeInfo? = node
-            while (target != null) {
-                if (target.isClickable) return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                target = target.parent
+    private fun findExactAppAndClick(node: AccessibilityNodeInfo, label: String, pkg: String, depth: Int): Boolean {
+        if (depth > 22) return false
+        val nodeText = node.text?.toString()?.trim().orEmpty()
+        val nodeDesc = node.contentDescription?.toString()?.trim().orEmpty()
+        val matches = nodeText.equals(label, true) || nodeDesc.equals(label, true) ||
+            nodeText.equals(pkg, true) || nodeDesc.equals(pkg, true)
+        if (matches) {
+            var clickable: AccessibilityNodeInfo? = node
+            var climb = 0
+            while (clickable != null && climb++ < 5) {
+                if (clickable.isClickable && clickable.isEnabled) {
+                    return clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+                clickable = clickable.parent
             }
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            if (findAndClick(child, labels, depth + 1)) return true
+            if (findExactAppAndClick(child, label, pkg, depth + 1)) return true
         }
         return false
     }
@@ -122,6 +145,7 @@ class WhatsAppWatcherService : AccessibilityService() {
         Log.i(TAG, message)
         busy = false
         targetPackage = ""
+        targetLabel = ""
         handler.removeCallbacksAndMessages(null)
     }
 
@@ -142,12 +166,5 @@ class WhatsAppWatcherService : AccessibilityService() {
         super.onDestroy()
     }
 
-    companion object {
-        private const val TAG = "MilliongoodsAutoMini"
-        private val ACTION_LABELS = listOf(
-            "small window", "floating window", "mini window",
-            "tetingkap kecil", "tetingkap mini", "tetingkap terapung",
-            "小窗", "小窗口", "ventana flotante"
-        )
-    }
+    companion object { private const val TAG = "MilliongoodsAutoMini" }
 }
