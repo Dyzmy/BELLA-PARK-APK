@@ -2,6 +2,7 @@ package com.milliongoods.overlay
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
@@ -98,11 +99,32 @@ class MainActivity : Activity() {
         }
     }
 
-    // TRY baharu: hanya hantar arahan kepada AccessibilityService.
-    // Tiada startActivity() dan tiada pelancaran app secara full-screen di sini.
+    private fun isWatcherAccessibilityEnabled(): Boolean {
+        val expected = ComponentName(this, WhatsAppWatcherService::class.java)
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        return enabled.split(':').any { entry ->
+            ComponentName.unflattenFromString(entry.trim()) == expected
+        }
+    }
+
+    // TRY tidak membuka aplikasi secara full-screen.
+    // Ia hanya meminta AccessibilityService membuka app melalui Vivo Smart Sidebar.
     private fun tryApp(pkg: String, appName: String) {
+        if (!isWatcherAccessibilityEnabled()) {
+            prefs.edit()
+                .putString(KEY_LAST_RESULT, "TRY dibatalkan: Accessibility Milliongoods belum aktif. Hidupkan servis dahulu.")
+                .apply()
+            refreshStatus()
+            Toast.makeText(this, "Aktifkan Accessibility Milliongoods dahulu", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+
         prefs.edit()
-            .putString(KEY_LAST_RESULT, "TRY: meminta Vivo Smart Sidebar membuka $appName dalam Mini Window…")
+            .putString(KEY_LAST_RESULT, "TRY dihantar: meminta Smart Sidebar membuka $appName…")
             .apply()
         refreshStatus()
 
