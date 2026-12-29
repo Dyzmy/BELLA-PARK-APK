@@ -1,125 +1,85 @@
 package com.milliongoods.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityOptions
 import android.content.Intent
-import android.graphics.PixelFormat
-import android.net.Uri
-import android.provider.Settings
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.WindowManager
+import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
-import android.widget.TextView
 
 class WhatsAppWatcherService : AccessibilityService() {
-    private var windowManager: WindowManager? = null
-    private var bubble: TextView? = null
-
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-    }
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastAttemptedPackage: String? = null
+    private var lastAttemptAt = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val packageName = event.packageName?.toString() ?: return
 
-        if (packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b") {
-            showBubble()
-        } else {
-            hideBubble()
+        val foregroundPackage = event.packageName?.toString() ?: return
+        val now = SystemClock.uptimeMillis()
+
+        if (foregroundPackage == packageName) {
+            clearAttemptAfterCooldown(now)
+            return
         }
+
+        val targets = getSharedPreferences(
+            MainActivity.PREFS_NAME,
+            MODE_PRIVATE
+        ).getStringSet(MainActivity.KEY_SELECTED, emptySet()).orEmpty()
+
+        if (foregroundPackage !in targets) {
+            clearAttemptAfterCooldown(now)
+            return
+        }
+
+        if (foregroundPackage == lastAttemptedPackage && now - lastAttemptAt < COOLDOWN_MS) {
+            return
+        }
+
+        // Android ignores launch bounds on devices that do not expose Freeform support.
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)) {
+            return
+        }
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(foregroundPackage) ?: return
+        val metrics = resources.displayMetrics
+        val windowWidth = (metrics.widthPixels * 0.84f).toInt()
+        val windowHeight = (metrics.heightPixels * 0.68f).toInt()
+        val left = (metrics.widthPixels - windowWidth) / 2
+        val top = (metrics.heightPixels - windowHeight) / 5
+        val bounds = Rect(left, top, left + windowWidth, top + windowHeight)
+
+        lastAttemptedPackage = foregroundPackage
+        lastAttemptAt = now
+
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+
+        handler.postDelayed({
+            try {
+                startActivity(launchIntent, options.toBundle())
+            } catch (_: Exception) {
+                // Some apps or system builds reject external freeform launches.
+            }
+        }, LAUNCH_DELAY_MS)
     }
 
-    private fun showBubble() {
-        if (bubble != null || !Settings.canDrawOverlays(this)) return
-
-        val view = TextView(this).apply {
-            text = "WhatsApp  ·  buka"
-            textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xFF128C7E.toInt())
-            setPadding(28, 20, 28, 20)
-            elevation = 12f
-            setOnClickListener {
-                val launch = packageManager.getLaunchIntentForPackage("com.whatsapp")
-                    ?: packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
-                launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { startActivity(it) }
-            }
+    private fun clearAttemptAfterCooldown(now: Long) {
+        if (now - lastAttemptAt >= COOLDOWN_MS) {
+            lastAttemptedPackage = null
         }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = 24
-            y = 220
-        }
-
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
-        var dragged = false
-        view.setOnTouchListener { _, motion ->
-            when (motion.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = motion.rawX
-                    downY = motion.rawY
-                    startX = params.x
-                    startY = params.y
-                    dragged = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = motion.rawX - downX
-                    val dy = motion.rawY - downY
-                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) dragged = true
-                    if (dragged) {
-                        params.x = (startX - dx).toInt().coerceAtLeast(0)
-                        params.y = (startY + dy).toInt().coerceAtLeast(0)
-                        try { windowManager?.updateViewLayout(view, params) } catch (_: Exception) {}
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!dragged) {
-                        val launch = packageManager.getLaunchIntentForPackage("com.whatsapp")
-                            ?: packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
-                        launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { startActivity(it) }
-                    }
-                    true
-                }
-                else -> true
-            }
-        }
-
-        try {
-            windowManager?.addView(view, params)
-            bubble = view
-        } catch (_: Exception) {
-            bubble = null
-        }
-    }
-
-    private fun hideBubble() {
-        bubble?.let { view ->
-            try { windowManager?.removeView(view) } catch (_: Exception) {}
-        }
-        bubble = null
     }
 
     override fun onInterrupt() {
-        hideBubble()
+        // The service will be rebound by Android when accessibility resumes.
     }
 
-    override fun onDestroy() {
-        hideBubble()
-        super.onDestroy()
+    companion object {
+        private const val COOLDOWN_MS = 2500L
+        private const val LAUNCH_DELAY_MS = 250L
     }
 }
